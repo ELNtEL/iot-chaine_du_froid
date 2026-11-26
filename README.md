@@ -15,6 +15,7 @@ ESP32 + DHT11 -> Mosquitto -> agent.py -> Noyau
 | File | Purpose |
 |---|---|
 | `agent.py` | The agent (FastAPI + MQTT listener + SQLite) |
+| `Dockerfile`, `requirements.txt` | Container image of the agent (port 8001) |
 | `agent.manifest.json` | Manifest submitted to the Noyau |
 | `submit_agent.py` | Submits the manifest to the Noyau |
 | `firmware/coldchain_node/` | ESP32-S3 firmware |
@@ -26,7 +27,7 @@ ESP32 + DHT11 -> Mosquitto -> agent.py -> Noyau
 
 ## Requirements
 
-- Python 3 with `fastapi uvicorn paho-mqtt httpx`
+- Python 3 with `pip install -r requirements.txt`
 - Mosquitto
 - Docker (optional, for InfluxDB and Node-RED)
 - Arduino IDE with the esp32 boards package, and the libraries
@@ -54,17 +55,53 @@ ESP32 + DHT11 -> Mosquitto -> agent.py -> Noyau
    python fake_sensor.py
    ```
 
+## Run the agent in Docker
+
+The contract asks for a standalone image. Mosquitto, the Noyau and InfluxDB stay on the PC;
+the container reaches them through `host.docker.internal`.
+
+```
+docker build -t coldchain-agent .
+docker run -d --name coldchain-agent -p 8001:8001 ^
+  --add-host=host.docker.internal:host-gateway ^
+  -v coldchain_data:/app/data ^
+  -e MQTT_USER=agent -e MQTT_PASSWORD=<agent password> ^
+  -e INFLUX_TOKEN=<token> ^
+  coldchain-agent
+```
+
+Defaults set in the image (override with `-e`): `NOYAU_URL=http://host.docker.internal:8000`,
+`MQTT_HOST=host.docker.internal`, `INFLUX_URL=http://host.docker.internal:8086`,
+`DB_FILE=/app/data/agent.db` (on the `coldchain_data` volume, so companies survive a restart).
+If the Noyau runs on another machine, set `NOYAU_URL=http://<its IP>:8000` and submit the
+manifest with `base_url` = `http://<this PC's IP>:8001`.
+
+## Alerts sent to the Noyau
+
+| event_type | severity | when |
+|---|---|---|
+| `seuil_temperature_haut` / `seuil_temperature_bas` | high, critical if more than 3 °C over | temperature leaves [temp_min, temp_max] |
+| `retour_normal` | info | temperature back inside the limits |
+| `seuil_humidite_depasse` | medium | humidity above `humidity_max` |
+| `retour_normal_humidite` | info | humidity 2 % below `humidity_max` again |
+| `capteur_deconnecte` / `capteur_reconnecte` | critical / info | no reading for `offline_timeout_sec`, then back |
+
+Alerts are sent only when the state changes. Every error answer uses the
+`{status, data, error}` envelope, including unknown routes and bad JSON.
+
 ## ESP32 firmware
 
 Board: ESP32S3 Dev Module, Flash 16MB, PSRAM OPI PSRAM. DHT11 on GPIO 4.
 
 1. Copy `secrets.example.h` to `secrets.h` and fill in Wi-Fi, laptop IP, tenant id and MQTT password.
+   For a demo at room temperature, also set the LED limits there (`LED_TEMP_MIN`, `LED_TEMP_MAX`,
+   `LED_HUM_MAX`), otherwise the LED blinks red as soon as it is above 8 °C.
 2. Upload `coldchain_node.ino`.
 3. The laptop must allow incoming connections on port 1883 (Windows Firewall).
 
 Topic: `tenant/{tenant_id}/depot/{depot_id}/sensor/{device_id}`
 
-RGB LED: green OK, yellow no broker, blue no Wi-Fi, purple sensor error, blinking red temperature alert.
+RGB LED: green OK, yellow no broker, blue no Wi-Fi, purple sensor error, blinking red temperature or humidity alert.
 
 ## Not committed
 

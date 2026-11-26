@@ -90,7 +90,7 @@ def set_agent_login_in_bat(path, user, password):
             lines[i:i] = new
             break
     else:
-        lines = new + lines
+        lines = new + lines + ["python -m uvicorn agent:app --host 0.0.0.0 --port 8001"]
     write_text(path, eol.join(lines) + eol)
 
 

@@ -1,4 +1,4 @@
-"""Step 13: step 12, plus the agent logs in to Mosquitto with a username and password."""
+"""Step 14: step 13, plus humidity alerts, a Docker-ready config, and the standard envelope on every error."""
 import asyncio
 import json
 import os
@@ -10,17 +10,20 @@ from typing import Optional
 
 import httpx
 import paho.mqtt.client as mqtt
-from fastapi import Body, FastAPI, Header
+from fastapi import Body, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-DB_FILE = "agent.db"
+DB_FILE = os.getenv("DB_FILE", "agent.db")      # in Docker: /app/data/agent.db, on a volume
 MQTT_HOST = os.getenv("MQTT_HOST", "localhost")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "")           # empty = connect without a login (only works if Mosquitto allows anonymous)
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
 NOYAU_URL = os.getenv("NOYAU_URL", "http://localhost:8000")
 STARTED_AT = time.time()
-DEFAULT_LIMITS = {"temp_min": 2.0, "temp_max": 8.0, "offline_timeout_sec": 120}
+DEFAULT_LIMITS = {"temp_min": 2.0, "temp_max": 8.0, "humidity_max": 80.0, "offline_timeout_sec": 120}
+HUMIDITY_HYST = 2.0     # humidity must drop this far below the max before we call it normal again (DHT11 jumps by 1 %)
 WATCHDOG_INTERVAL = int(os.getenv("WATCHDOG_INTERVAL_SEC", "30"))   # how often we look for silent sensors
 RETRY_WINDOW = 3600     # keep retrying an undelivered alert for up to 1 hour
 EXCHANGE_INTERVAL = int(os.getenv("EXCHANGE_PUBLISH_INTERVAL_SEC", "300"))   # publish at least this often
@@ -50,6 +53,12 @@ def init_db():
                         tenant_id TEXT NOT NULL, depot_id TEXT NOT NULL,
                         temperature REAL, status TEXT, ts INTEGER,
                         PRIMARY KEY (tenant_id, depot_id))""")
+    # columns added in step 14 (an old agent.db gets them without losing its data)
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(last_reading)")}
+    if "humidity" not in columns:
+        conn.execute("ALTER TABLE last_reading ADD COLUMN humidity REAL")
+    if "hum_status" not in columns:
+        conn.execute("ALTER TABLE last_reading ADD COLUMN hum_status TEXT NOT NULL DEFAULT 'OK'")
     conn.execute("""CREATE TABLE IF NOT EXISTS alert_log (
                         id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL,
                         event_type TEXT NOT NULL, severity TEXT NOT NULL, data_json TEXT NOT NULL,
@@ -203,6 +212,24 @@ def publish_measure(tenant, api_key, depot, device, temp, status, data, limits, 
         print(f"EXCHANGE: could not publish {device} ({type(exc).__name__})")
 
 
+# ---------------------------------------------------------------- company limits
+def get_limits(config_json):
+    """This company's limits, with the defaults for anything missing or not a number.
+    A bad value in a config must never crash the MQTT thread."""
+    limits = dict(DEFAULT_LIMITS)
+    try:
+        config = json.loads(config_json) or {}
+    except (ValueError, TypeError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    for name, default in DEFAULT_LIMITS.items():
+        value = config.get(name)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            limits[name] = int(value) if isinstance(default, int) else float(value)
+    return limits
+
+
 # ---------------------------------------------------------------- silent sensors
 def check_silent_sensors():
     """Look at every depot: if its last reading is too old, mark it OFFLINE and tell the Noyau (once)."""
@@ -215,7 +242,7 @@ def check_silent_sensors():
 
     silent = []
     for r in rows:
-        limits = {**DEFAULT_LIMITS, **json.loads(r["config_json"])}
+        limits = get_limits(r["config_json"])
         silence = now - r["ts"]
         if silence > limits["offline_timeout_sec"]:
             conn.execute("UPDATE last_reading SET status = 'OFFLINE' WHERE tenant_id = ? AND depot_id = ?",
@@ -229,7 +256,7 @@ def check_silent_sensors():
         print(f"WATCHDOG: no reading from {r['tenant_id']}/{r['depot_id']} for {silence}s")
         send_event(r["tenant_id"], r["api_key"], "capteur_deconnecte", "critical", {
             "depot_id": r["depot_id"], "silence_sec": silence, "derniere_trame": last_seen,
-            "message": f"[{r['depot_id']}] no reading for {silence}s (limit {timeout}s)"})
+            "message": f"[{r['depot_id']}] aucune mesure depuis {silence} s (limite {timeout} s)"})
 
 
 async def watchdog_loop():
@@ -278,12 +305,14 @@ def on_message(client, userdata, msg):
         return
 
     # what was the state of this depot BEFORE this reading?
-    prev = conn.execute("SELECT status FROM last_reading WHERE tenant_id = ? AND depot_id = ?",
+    prev = conn.execute("SELECT status, hum_status, humidity FROM last_reading WHERE tenant_id = ? AND depot_id = ?",
                         (tenant, depot)).fetchone()
     prev_status = prev["status"] if prev else "OK"
+    prev_hum = prev["hum_status"] if prev else "OK"
+    prev_hum_value = prev["humidity"] if prev else None
 
     # 3. use THIS company's limits (or the defaults)
-    limits = {**DEFAULT_LIMITS, **json.loads(row["config_json"])}
+    limits = get_limits(row["config_json"])
     event_type, over, limit = None, 0, None
     if temp > limits["temp_max"]:
         status, event_type, limit, over = "ALERTE", "seuil_temperature_haut", limits["temp_max"], temp - limits["temp_max"]
@@ -295,9 +324,23 @@ def on_message(client, userdata, msg):
         status = "OK"
         print(f"ok: {temp} C in {tenant}/{depot}")
 
+    # 3b. humidity (optional: a sensor without humidity simply keeps its previous humidity state)
+    hum = data.get("humidity_percent")
+    if not isinstance(hum, (int, float)) or isinstance(hum, bool):
+        hum = None
+    hum_status = prev_hum
+    if hum is not None:
+        if hum > limits["humidity_max"]:
+            hum_status = "ALERTE"
+        elif hum < limits["humidity_max"] - HUMIDITY_HYST:
+            hum_status = "OK"
+        if hum_status == "ALERTE" and prev_hum != "ALERTE":
+            print(f"ALERT too humid: {hum} % in {tenant}/{depot} (max {limits['humidity_max']})")
+
     # 4. remember the latest reading, for /status
-    conn.execute("INSERT OR REPLACE INTO last_reading (tenant_id, depot_id, temperature, status, ts) "
-                 "VALUES (?, ?, ?, ?, ?)", (tenant, depot, temp, status, int(time.time())))
+    conn.execute("INSERT OR REPLACE INTO last_reading (tenant_id, depot_id, temperature, status, ts, humidity, hum_status) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)", (tenant, depot, temp, status, int(time.time()),
+                  hum if hum is not None else prev_hum_value, hum_status))
     conn.commit()
     conn.close()
 
@@ -314,19 +357,30 @@ def on_message(client, userdata, msg):
     if prev_status == "OFFLINE":
         send_event(tenant, row["api_key"], "capteur_reconnecte", "info",
                    {"depot_id": depot, "device_id": device, "horodatage": now_iso,
-                    "message": f"[{depot}] sensor {device} is back online"})
+                    "message": f"[{depot}] capteur {device} de nouveau en ligne"})
     if status == "ALERTE" and prev_status != "ALERTE":
         severity = "critical" if over > 3 else "high"
         details["seuil"] = limit
-        details["message"] = f"[{depot}] temperature {temp} C, limit {limit} C"
+        sens = "trop chaud" if event_type == "seuil_temperature_haut" else "trop froid"
+        details["message"] = f"[{depot}] {sens} : {temp} °C (seuil {limit} °C)"
         send_event(tenant, row["api_key"], event_type, severity, details)
     elif status == "OK" and prev_status == "ALERTE":
-        details["message"] = f"[{depot}] back within limits ({temp} C)"
+        details["message"] = f"[{depot}] température revenue dans les limites ({temp} °C)"
         send_event(tenant, row["api_key"], "retour_normal", "info", details)
+
+    if hum_status == "ALERTE" and prev_hum != "ALERTE":
+        send_event(tenant, row["api_key"], "seuil_humidite_depasse", "medium", {
+            "depot_id": depot, "device_id": device, "humidite_pourcent": hum,
+            "seuil": limits["humidity_max"], "horodatage": now_iso,
+            "message": f"[{depot}] humidité trop élevée : {hum} % (seuil {limits['humidity_max']} %)"})
+    elif hum_status == "OK" and prev_hum == "ALERTE":
+        send_event(tenant, row["api_key"], "retour_normal_humidite", "info", {
+            "depot_id": depot, "device_id": device, "humidite_pourcent": hum, "horodatage": now_iso,
+            "message": f"[{depot}] humidité revenue sous le seuil ({hum} %)"})
 
     # 6. share the state on the exchange: when it changes, and at least every EXCHANGE_INTERVAL seconds
     due = time.time() - last_published.get((tenant, depot), 0) >= EXCHANGE_INTERVAL
-    if status != prev_status or due:
+    if status != prev_status or hum_status != prev_hum or due:
         publish_measure(tenant, row["api_key"], depot, device, temp, status, data, limits, now_iso)
 
 
@@ -359,6 +413,24 @@ def ok(data):
 def error(message, code):
     return JSONResponse(status_code=code,
                         content={"status": "error", "data": None, "error": message})
+
+
+# Every answer must use the envelope, even errors FastAPI produces by itself
+# (unknown route, wrong method, bad JSON, a bug): the Noyau treats anything else as a contract violation.
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request: Request, exc: StarletteHTTPException):
+    return error(str(exc.detail), exc.status_code)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    return error("Invalid request: " + "; ".join(e.get("msg", "") for e in exc.errors()), 422)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception):
+    print(f"ERROR on {request.method} {request.url.path}: {type(exc).__name__}: {exc}")
+    return error("Internal agent error", 500)
 
 
 def get_key(authorization):
@@ -441,7 +513,8 @@ def status(tenant_id: str, authorization: Optional[str] = Header(default=None)):
         conn.close()
         return error("Invalid key for this tenant", 401)
     depots = [dict(r) for r in conn.execute(
-        "SELECT depot_id, temperature, status, ts FROM last_reading WHERE tenant_id = ? ORDER BY depot_id",
+        "SELECT depot_id, temperature, status, humidity, hum_status, ts FROM last_reading "
+        "WHERE tenant_id = ? ORDER BY depot_id",
         (tenant_id,))]
     pending = conn.execute("SELECT COUNT(*) FROM alert_log WHERE tenant_id = ? AND delivered = 0",
                            (tenant_id,)).fetchone()[0]

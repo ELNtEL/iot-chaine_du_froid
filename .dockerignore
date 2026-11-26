@@ -1,0 +1,12 @@
+# Keep secrets and local state OUT of the image
+.git
+.env
+passwd.txt
+start_agent.bat
+*.db
+__pycache__
+*.pyc
+venv
+nodered
+firmware
+body.json
