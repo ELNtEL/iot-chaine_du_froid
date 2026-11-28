@@ -1,4 +1,24 @@
+# The whole cold-chain stack in one command:   docker compose up -d --build
+# Secrets come from .env (never committed). See README "Run everything with Docker".
 services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: coldchain_mosquitto
+    ports:
+      - "1883:1883"                    # the ESP32 gateway connects here
+    volumes:
+      - ./docker/mosquitto.conf:/config-src/mosquitto.conf:ro
+      - ./passwd.txt:/config-src/passwd.txt:ro
+      - ./acl.txt:/config-src/acl.txt:ro
+      - mosquitto_data:/mosquitto/data
+    # Copy the config in with strict permissions: Mosquitto refuses password files readable by everyone.
+    command: >
+      sh -c "cp /config-src/* /mosquitto/config/ &&
+             chown mosquitto:mosquitto /mosquitto/config/* &&
+             chmod 0700 /mosquitto/config/passwd.txt /mosquitto/config/acl.txt &&
+             exec mosquitto -c /mosquitto/config/mosquitto.conf"
+    restart: unless-stopped
+
   influxdb:
     image: influxdb:2.7
     container_name: coldchain_influxdb
@@ -16,5 +36,66 @@ services:
       - influxdb_data:/var/lib/influxdb2
     restart: unless-stopped
 
+  agent:
+    build: .
+    container_name: coldchain_agent
+    ports:
+      - "8001:8001"                    # the Noyau calls the agent here
+    environment:
+      DB_FILE: /app/data/agent.db
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USER: agent
+      MQTT_PASSWORD: ${MQTT_AGENT_PASSWORD}
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      NOYAU_URL: ${NOYAU_URL:-http://host.docker.internal:8000}
+    volumes:
+      - ./data:/app/data                # agent.db lives in ./data on your PC
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - mosquitto
+      - influxdb
+    restart: unless-stopped
+
+  nodered:
+    image: nodered/node-red:latest
+    container_name: coldchain_nodered
+    ports:
+      - "1880:1880"
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_USER: nodered
+      MQTT_PASSWORD: ${MQTT_NODERED_PASSWORD}
+      TZ: Africa/Algiers
+    volumes:
+      - ./nodered:/data
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  dashboard:
+    build: ./dashboard
+    container_name: coldchain_dashboard
+    ports:
+      - "127.0.0.1:8090:8090"          # only reachable from this PC
+    environment:
+      AGENT_URL: http://agent:8001
+      AGENT_DB_PATH: /data/agent.db
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      TENANT_ID: ${DASHBOARD_TENANT_ID:-}
+      AGENT_API_KEY: ${DASHBOARD_API_KEY:-}
+      PREFS_FILE: /prefs/ui_prefs.json
+    volumes:
+      - ./data:/data:ro                 # reads the agent's alerts, never writes
+      - dashboard_prefs:/prefs
+    depends_on:
+      - agent
+    restart: unless-stopped
+
 volumes:
   influxdb_data:
+  mosquitto_data:
+  dashboard_prefs:

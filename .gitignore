@@ -10,3 +10,8 @@ nodered/flows_cred.json
 nodered/node_modules/
 nodered/*.backup
 passwd.txt
+
+# dashboard: holds the tenant API key and Influx token
+dashboard/ui_prefs.json
+# agent database used by docker compose
+data/

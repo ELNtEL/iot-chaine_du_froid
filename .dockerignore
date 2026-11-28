@@ -10,3 +10,6 @@ venv
 nodered
 firmware
 body.json
+data
+dashboard
+docker

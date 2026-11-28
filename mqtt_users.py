@@ -99,6 +99,7 @@ def cmd_init():
     set_password("agent", agent_pw)
     set_password("nodered", nodered_pw)
     set_env_key(ENV_FILE, "MQTT_NODERED_PASSWORD", nodered_pw)
+    set_env_key(ENV_FILE, "MQTT_AGENT_PASSWORD", agent_pw)          # used by docker compose
     set_agent_login_in_bat(BAT_FILE, "agent", agent_pw)
     print(f"Created {PASSWD_FILE} with the logins 'agent' and 'nodered'.")
     print(f"  - the agent's login was written into {BAT_FILE}")
@@ -148,7 +149,7 @@ def cmd_nodered_login():
     except urllib.error.URLError as e:
         sys.exit(f"Cannot reach Node-RED at {NODERED_URL} ({e.reason}). Is the container running?")
     print("Node-RED will now log in with MQTT_USER / MQTT_PASSWORD from its environment.")
-    print("Check the log: docker compose -f docker-compose.nodered.yml logs --tail 5 nodered")
+    print("Check the log: docker compose logs --tail 5 nodered")
 
 
 def main():
