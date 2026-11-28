@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="fr" data-theme="braun">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>COLDCHAIN // Supervision</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+  <header class="top-rail">
+    <div class="rail-left">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <span class="brand-title">COLDCHAIN</span>
+        <span class="brand-sep">/</span>
+        <span class="brand-site" id="hdr-site">—</span>
+      </div>
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-view="nodes"><span class="tab-idx">01</span>NŒUDS</button>
+        <button class="nav-tab" data-view="history"><span class="tab-idx">02</span>HISTORIQUE HACCP</button>
+        <button class="nav-tab" data-view="alerts"><span class="tab-idx">03</span>ALERTES <span class="tab-count hidden" id="nav-alert-count">0</span></button>
+        <button class="nav-tab" data-view="settings"><span class="tab-idx">04</span>CONNEXION</button>
+      </nav>
+    </div>
+
+    <div class="rail-center">
+      <div class="metric-cell"><span class="m-lbl">EN LIGNE</span><span class="m-val" id="m-active">—</span></div>
+      <div class="metric-cell"><span class="m-lbl">EN ALERTE</span><span class="m-val" id="m-alerts">—</span></div>
+      <div class="metric-cell"><span class="m-lbl">MOY. TEMP</span><span class="m-val" id="m-avg">—</span></div>
+      <div class="metric-cell"><span class="m-lbl">SEUILS</span><span class="m-val" id="m-limits">—</span></div>
+    </div>
+
+    <div class="rail-right">
+      <div class="seg-group" title="Style visuel">
+        <button class="seg-btn" id="btn-theme-braun">CLAIR</button>
+        <button class="seg-btn" id="btn-theme-cad">SOMBRE</button>
+      </div>
+      <div class="status-stamp" id="hdr-status">INIT</div>
+    </div>
+  </header>
+
+  <!-- VIEW 01: NODES -->
+  <main class="view active" id="view-nodes">
+    <div class="spatial-shell">
+      <section class="viewport-pane">
+        <div class="viewport-footnote" id="vp-footnote">CLIC SUR UN NŒUD : INSPECTER</div>
+        <div class="stage-layer node-map" id="node-map"></div>
+
+        <div class="scada-drawer" id="scada-drawer">
+          <button class="drawer-bar" id="btn-toggle-drawer">
+            <span class="drawer-title">MESURES EN DIRECT</span>
+            <span class="drawer-meta" id="drawer-meta">—</span>
+            <span class="drawer-chevron" id="drawer-chevron">▾</span>
+          </button>
+          <div class="drawer-body">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>NŒUD</th>
+                  <th>DÉPÔT</th>
+                  <th>TEMP.</th>
+                  <th>HUM.</th>
+                  <th>MAJ</th>
+                  <th class="align-right">STATUT</th>
+                </tr>
+              </thead>
+              <tbody id="live-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector-rail">
+        <div class="insp-section insp-header">
+          <div>
+            <div class="insp-code" id="insp-code">—</div>
+            <h2 class="insp-name" id="insp-name">Aucun nœud</h2>
+            <div class="insp-profile" id="insp-profile">En attente de mesures</div>
+          </div>
+          <div class="status-stamp" id="insp-status">—</div>
+        </div>
+
+        <div class="insp-section insp-readout-block">
+          <div class="readout-row">
+            <div class="hero-temp" id="insp-temp">—</div>
+            <div class="temp-delta" id="insp-delta">—</div>
+          </div>
+          <div class="scale-wrap" id="insp-scale"></div>
+        </div>
+
+        <div class="insp-matrix">
+          <div class="matrix-cell"><span class="cell-lbl">HUMIDITÉ</span><span class="cell-val" id="insp-hum">—</span></div>
+          <div class="matrix-cell"><span class="cell-lbl">HUM. MAX</span><span class="cell-val" id="insp-hummax">—</span></div>
+          <div class="matrix-cell"><span class="cell-lbl">DÉPÔT</span><span class="cell-val" id="insp-depot">—</span></div>
+          <div class="matrix-cell"><span class="cell-lbl">DERNIÈRE MESURE</span><span class="cell-val" id="insp-age">—</span></div>
+        </div>
+
+        <div class="insp-section">
+          <div class="section-head">
+            <span>TENDANCE 6H</span>
+            <span class="mono-sub" id="insp-spark-src">—</span>
+          </div>
+          <div class="spark-chart" id="insp-spark"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- VIEW 02: HISTORY & HACCP -->
+  <main class="view" id="view-history">
+    <div class="page-frame">
+      <div class="control-strip">
+        <div class="strip-left">
+          <label class="field-inline"><span>NŒUD</span><select id="hist-depot"></select></label>
+          <div class="seg-group" id="hist-hours">
+            <button class="seg-btn" data-h="1">1H</button>
+            <button class="seg-btn active" data-h="6">6H</button>
+            <button class="seg-btn" data-h="24">24H</button>
+            <button class="seg-btn" data-h="168">7J</button>
+          </div>
+        </div>
+        <div class="strip-right">
+          <span class="mono-sub" id="hist-source">—</span>
+          <button class="mech-btn primary" id="btn-export-csv">EXPORTER CSV HACCP</button>
+        </div>
+      </div>
+
+      <div class="stat-band">
+        <div class="stat-cell"><span class="cell-lbl">MIN PÉRIODE</span><span class="stat-big" id="h-min">—</span></div>
+        <div class="stat-cell"><span class="cell-lbl">MAX PÉRIODE</span><span class="stat-big" id="h-max">—</span></div>
+        <div class="stat-cell"><span class="cell-lbl">MOYENNE</span><span class="stat-big" id="h-avg">—</span></div>
+        <div class="stat-cell"><span class="cell-lbl">CONFORMITÉ</span><span class="stat-big" id="h-comp">—</span></div>
+      </div>
+
+      <div class="chart-frame"><div id="hist-chart" class="hist-chart"></div></div>
+    </div>
+  </main>
+
+  <!-- VIEW 03: ALERTS -->
+  <main class="view" id="view-alerts">
+    <div class="page-frame">
+      <div class="stat-band three-col">
+        <div class="stat-cell"><span class="cell-lbl">CRITIQUES</span><span class="stat-big danger-txt" id="a-crit">0</span></div>
+        <div class="stat-cell"><span class="cell-lbl">HAUTES / MOYENNES</span><span class="stat-big warn-txt" id="a-high">0</span></div>
+        <div class="stat-cell"><span class="cell-lbl">NON ACQUITTÉES</span><span class="stat-big" id="a-unack">0</span></div>
+      </div>
+
+      <div class="control-strip">
+        <div class="strip-left">
+          <div class="seg-group" id="alert-sev-filter">
+            <button class="seg-btn active" data-sev="ALL">TOUTES</button>
+            <button class="seg-btn" data-sev="critical">CRITIQUES</button>
+            <button class="seg-btn" data-sev="high">HAUTES</button>
+            <button class="seg-btn" data-sev="medium">MOYENNES</button>
+            <button class="seg-btn" data-sev="info">INFOS</button>
+          </div>
+          <label class="field-inline"><span>DÉPÔT</span><select id="alert-zone-filter"></select></label>
+        </div>
+        <div class="strip-right">
+          <button class="mech-btn" id="btn-ack-all">TOUT ACQUITTER</button>
+          <button class="mech-btn" id="btn-refresh-alerts">ACTUALISER</button>
+        </div>
+      </div>
+
+      <div class="ledger-frame">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>HORODATAGE (UTC)</th>
+              <th>SÉVÉRITÉ</th>
+              <th>NŒUD / DÉPÔT</th>
+              <th>ÉVÉNEMENT / MESSAGE</th>
+              <th>NOYAU</th>
+              <th class="align-right">ACTION</th>
+            </tr>
+          </thead>
+          <tbody id="alerts-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- VIEW 04: CONNECTION -->
+  <main class="view" id="view-settings">
+    <div class="page-frame">
+      <div class="control-strip">
+        <div class="strip-left"><span class="mono-strong">ÉTAT DES CONNEXIONS</span></div>
+        <div class="strip-right"><span class="mono-sub" id="conn-status">—</span></div>
+      </div>
+
+      <div class="settings-grid">
+        <section class="settings-panel">
+          <div class="panel-head">AGENT (agent.py)</div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <label class="form-field"><span>URL DE L'AGENT</span><input id="cfg-url" type="text" /></label>
+              <label class="form-field"><span>BASE SQLITE (agent.db)</span><input id="cfg-db" type="text" /></label>
+            </div>
+            <div class="form-row-2">
+              <label class="form-field"><span>TENANT ID</span><input id="cfg-tenant" type="text" /></label>
+              <label class="form-field"><span>CLÉ API</span><input id="cfg-key" type="password" autocomplete="off" /></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-panel">
+          <div class="panel-head">HISTORIQUE (INFLUXDB)</div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <label class="form-field"><span>URL INFLUXDB</span><input id="cfg-influx-url" type="text" /></label>
+              <label class="form-field"><span>JETON INFLUXDB</span><input id="cfg-influx-token" type="password" autocomplete="off" /></label>
+            </div>
+            <div class="form-row-2">
+              <label class="form-field"><span>ORGANISATION</span><input id="cfg-influx-org" type="text" /></label>
+              <label class="form-field"><span>BUCKET</span><input id="cfg-influx-bucket" type="text" /></label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="control-strip">
+        <div class="strip-left"><span class="mono-sub">Les secrets ne sont jamais renvoyés au navigateur : laisser un champ secret vide le conserve.</span></div>
+        <div class="strip-right"><button class="mech-btn primary" id="btn-save">ENREGISTRER</button></div>
+      </div>
+    </div>
+  </main>
+
+  <div class="toast-stack" id="toast-stack"></div>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

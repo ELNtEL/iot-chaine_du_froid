@@ -1,0 +1,21 @@
+{
+  "agent_url": "http://localhost:8001",
+  "tenant_id": "your-tenant-id",
+  "api_key": "the-api-key-the-agent-has-for-this-tenant",
+  "db_path": "../agent.db",
+  "mqtt_host": "localhost",
+  "mqtt_port": 1883,
+  "influx_url": "http://localhost:8086",
+  "influx_token": "",
+  "influx_org": "estin_iot",
+  "influx_bucket": "cold_chain_telemetry",
+  "nodered_url": "http://localhost:1880",
+  "view_mode": "3D",
+  "selected_floor": "ALL",
+  "exploded": false,
+  "demo_mode": false,
+  "thermal_overlay": false,
+  "theme": "braun",
+  "acked_live": {},
+  "acked_sim": []
+}
