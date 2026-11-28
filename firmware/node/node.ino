@@ -3,14 +3,21 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_now.h>
+#include <esp_mac.h>
+NEW SKETCH
+297298
+Message (Enter to send message to 'ESP32S3 Dev Module' on 'COM15')
+New Line
+115200 baud
+
 #include <esp_idf_version.h>
 #include <DHT.h>
 
 #define DHT_PIN  4
 #define DHT_TYPE DHT11
 
-const char* WIFI_SSID  = "YourWiFi";                                // only used to find the gateway's channel
-uint8_t GATEWAY_MAC[6] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };   // printed by the gateway at boot
+const char* WIFI_SSID  = "Lwiz";                                    // only used to find the gateway's channel
+uint8_t GATEWAY_MAC[6] = { 0x84, 0xFC, 0xE6, 0x63, 0xCB, 0x38 };   // printed by the gateway at boot
 
 const char* DEVICE_ID = "node_01";
 const char* DEPOT_ID  = "chambre_froide_1";
@@ -72,13 +79,20 @@ bool tuneToGateway() {
   return false;
 }
 
+void printMac(const char* label) {
+  uint8_t m[6];
+  esp_read_mac(m, ESP_MAC_WIFI_STA);   // read from the chip itself, always valid
+  Serial.printf("%s: %02X:%02X:%02X:%02X:%02X:%02X\n", label, m[0], m[1], m[2], m[3], m[4], m[5]);
+  Serial.printf("  for node.ino: { 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X }\n", m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
 void setup() {
   Serial.begin(115200);
   dht.begin();
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
-  Serial.printf("Node MAC: %s\n", WiFi.macAddress().c_str());
+  printMac("Node MAC");
   tuneToGateway();
 
   if (esp_now_init() != ESP_OK) { Serial.println("ESP-NOW init failed"); return; }

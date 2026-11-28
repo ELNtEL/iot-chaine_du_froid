@@ -2,6 +2,7 @@
 // publishes everything to Mosquitto. Copy secrets.example.h to secrets.h.
 #include <WiFi.h>
 #include <esp_now.h>
+#include <esp_mac.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
@@ -251,6 +252,13 @@ void readOwnSensor() {
   submit(r);
 }
 
+void printMac(const char* label) {
+  uint8_t m[6];
+  esp_read_mac(m, ESP_MAC_WIFI_STA);   // read from the chip itself, always valid
+  Serial.printf("%s: %02X:%02X:%02X:%02X:%02X:%02X\n", label, m[0], m[1], m[2], m[3], m[4], m[5]);
+  Serial.printf("  for node.ino: { 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X }\n", m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
 // ---------- setup / loop ----------
 void setup() {
   Serial.begin(115200);
@@ -266,7 +274,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);              // keeps the radio listening for ESP-NOW
-  Serial.printf("Gateway MAC: %s\n", WiFi.macAddress().c_str());
+  printMac("Gateway MAC");
 
   if (esp_now_init() != ESP_OK) Serial.println("ESP-NOW init failed");
   esp_now_register_recv_cb(onRecv);
