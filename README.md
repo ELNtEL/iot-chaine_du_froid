@@ -18,12 +18,15 @@ ESP32 + DHT11 -> Mosquitto -> agent.py -> Noyau
 | `Dockerfile`, `requirements.txt` | Container image of the agent (port 8001) |
 | `agent.manifest.json` | Manifest submitted to the Noyau |
 | `submit_agent.py` | Submits the manifest to the Noyau |
-| `firmware/coldchain_node/` | ESP32-S3 firmware |
+| `firmware/coldchain_node/` | ESP32-S3 firmware (single board) |
+| `firmware/gateway/`, `firmware/node/` | Gateway + ESP-NOW sensor nodes |
+| `dashboard/` | Supervision dashboard (web UI, port 8090) |
+| `demo_limits.py` | Switches the company's limits between demo and real values |
 | `fake_sensor.py` | Simulated sensor, same topic and JSON as the firmware |
 | `m.conf`, `acl.txt` | Mosquitto config and access rules |
 | `mqtt_users.py` | Creates MQTT logins |
-| `docker-compose.yml` | InfluxDB |
-| `docker-compose.nodered.yml`, `nodered/` | Node-RED validation flow |
+| `docker-compose.yml`, `docker/` | Whole stack: Mosquitto, InfluxDB, agent, Node-RED, dashboard |
+| `nodered/` | Node-RED validation flow |
 
 ## Requirements
 
@@ -55,7 +58,37 @@ ESP32 + DHT11 -> Mosquitto -> agent.py -> Noyau
    python fake_sensor.py
    ```
 
-## Run the agent in Docker
+## Run everything with Docker
+
+One command starts Mosquitto, InfluxDB, the agent, Node-RED and the dashboard:
+
+```
+docker compose up -d --build
+```
+
+| Service | Address | Notes |
+|---|---|---|
+| Mosquitto | `<this PC's IP>:1883` | the ESP32 gateway connects here (Windows Firewall rule for 1883) |
+| Agent | http://localhost:8001 | the Noyau calls it here |
+| Dashboard | http://localhost:8090 | this PC only |
+| Node-RED | http://localhost:1880 | |
+| InfluxDB | http://localhost:8086 | |
+
+Before the first start:
+
+1. Stop any Mosquitto already running on the PC (`net stop mosquitto` as administrator, and close
+   any `mosquitto -c m.conf` window): only one program can use port 1883.
+2. `.env` must contain `INFLUX_ADMIN_PASSWORD`, `INFLUX_TOKEN`, `MQTT_NODERED_PASSWORD`,
+   `MQTT_AGENT_PASSWORD` (written by `python mqtt_users.py init`), and for the dashboard
+   `DASHBOARD_TENANT_ID` and `DASHBOARD_API_KEY`. Optional: `NOYAU_URL`.
+3. The agent's database is `data/agent.db` (not committed). Copy `agent.db` there to keep the
+   companies already activated.
+
+Useful commands: `docker compose logs -f agent`, `docker compose ps`, `docker compose down`
+(stops everything, keeps the data). After `python mqtt_users.py add <tenant>`, run
+`docker compose restart mosquitto`.
+
+## Run only the agent in Docker
 
 The contract asks for a standalone image. Mosquitto, the Noyau and InfluxDB stay on the PC;
 the container reaches them through `host.docker.internal`.
@@ -103,6 +136,22 @@ Topic: `tenant/{tenant_id}/depot/{depot_id}/sensor/{device_id}`
 
 RGB LED: green OK, yellow no broker, blue no Wi-Fi, purple sensor error, blinking red temperature or humidity alert.
 
+## Dashboard
+
+Web interface (3D/2D site view, live depots, alerts, history, HACCP export). It runs beside the agent
+and reads it through its API, plus `agent.db` and InfluxDB.
+
+1. Copy `dashboard/ui_prefs.example.json` to `dashboard/ui_prefs.json` and set `tenant_id` and the
+   `api_key` the agent has for that tenant.
+2. Start Mosquitto and the agent, then:
+   ```
+   cd dashboard
+   pip install -r requirements.txt
+   python main.py --live
+   ```
+   It opens http://localhost:8090 (listens on localhost only). `--showcase` runs it on simulated data.
+3. History charts and the HACCP export need InfluxDB (`docker compose up -d`).
+
 ## Not committed
 
-`secrets.h`, `.env`, `passwd.txt`, `start_agent.bat`, `agent.db`
+`secrets.h`, `.env`, `passwd.txt`, `start_agent.bat`, `agent.db`, `dashboard/ui_prefs.json`
